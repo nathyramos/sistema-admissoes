@@ -396,13 +396,14 @@ function posResumo(r){const p=posMap(r);const ap=POS.filter(x=>p[x.k]!=="na");co
 function etapa(r){
   if(r.situacao==="Admitido")return posAplica(r)&&!posResumo(r).completo?"Pós-admissão":"Admitido";
   if(r.situacao==="Desistiu")return"Desistiu";
+  if(r.situacao==="Standby")return"Standby";
   if(!r.dataExame||r.fezExame==="Não")return"Agendar exame";
   if(r.fezExame!=="Sim")return"Exame marcado";
   if(r.aso!=="Apto"||r.doc!=="OK")return"ASO e documentos";
   if(!r.previsao)return"Pronto";
   return"Admissão marcada";
 }
-function faseDe(r){if(!r.dataExame||r.fezExame!=="Sim")return"Antes do exame";if(r.aso!=="Apto"||r.doc!=="OK")return"Entre exame e ASO";return"Depois de pronto"}
+function faseDe(r){if(r.situacao==="Standby")r={...r,situacao:"Em processo"};if(!r.dataExame||r.fezExame!=="Sim")return"Antes do exame";if(r.aso!=="Apto"||r.doc!=="OK")return"Entre exame e ASO";return"Depois de pronto"}
 function diasEtapa(r){if(r.situacao==="Admitido")return r.dataAdmissao?Math.max(0,difDias(r.dataAdmissao,hoje())):0;
   const d=r.etapaDesde||r.dataCadastro||(r.criadoEm||"").slice(0,10);return d?Math.max(0,difDias(d,hoje())):0}
 const corIdade=d=>d>7?"red":d>3?"amber":"green";
@@ -421,6 +422,7 @@ function dupDe(r,excluirId){
 function analisar(r){
   const h=hoje();r._etapa=etapa(r);r._alerta=null;r._tarefa=null;r._dias=0;r._parado=false;r._docs=docsResumo(r);
   if(r.situacao==="Desistiu")return;
+  if(r.situacao==="Standby"){r._dias=r.standbyDesde?Math.max(0,difDias(r.standbyDesde,hoje())):0;r._etapaAntes=etapa({...r,situacao:"Em processo"});return}
   if(r.situacao==="Admitido"){
     r._dias=diasEtapa(r);
     if(!r.dataAdmissao)r._tarefa="Informar data de admissão";
@@ -535,7 +537,7 @@ function vPainel(){
   const rec=logs.sort((a,b)=>b.em.localeCompare(a.em)).slice(0,5);pedirNomes(rec.map(l=>l.por));
   return`${avisoBackup()}${filtroBar({per:1})}${S.downloads?`<div class="toolbar"><button class="btn sm pri" data-a="relatorio">Gerar relatório (PDF ou Excel)</button></div>`:""}
   <div class="board">
-   <button class="kpi" data-go="processo"><span class="l">Em processo</span><span class="n">${at.length}</span><span class="s">${prox?`${prox} admissão(ões) nos próximos 7 dias`:"candidatos ativos agora"}</span></button>
+   <button class="kpi" data-go="processo"><span class="l">Em processo</span><span class="n">${at.length}</span><span class="s">${prox?`${prox} admissão(ões) nos próximos 7 dias`:"candidatos ativos agora"}${(()=>{const n=rs.filter(r=>r.situacao==="Standby").length;return n?` · ${n} em standby`:""})()}</span></button>
    <button class="kpi ${atras.length?"alert":""}" data-go="pendencias"><span class="l">Atrasados ou com problema</span><span class="n">${atras.length}</span><span class="s">${atras.length?"parados há mais de 7 dias ou com alerta":"nada travado no momento"}</span></button>
    <button class="kpi" data-go="historico" data-tab="Admitido"><span class="l">Admitidos ${perNome()}</span><span class="n">${admP.length}</span><span class="s">${media!=null?`em média ${media} dias do exame à admissão`:"&nbsp;"}</span></button>
    <button class="kpi" data-go="historico" data-tab="Desistiu"><span class="l">Desistências ${perNome()}</span><span class="n">${desP.length}</span><span class="s">${admP.length+desP.length?`${taxa}% de quem saiu do processo`:"&nbsp;"}</span></button>
@@ -588,6 +590,8 @@ function acoes(r){
   else if(e==="Pronto")s=b("marcar","Marcar admissão");
   else if(e==="Admissão marcada")s=b("admitir","Admitir","pri");
   else if(e==="Pós-admissão")s=b("pos","Checklist");
+  if(r.situacao==="Em processo")s+=b("standby","Standby","ghost");
+  if(r.situacao==="Standby")s=b("reativar","Reativar","pri");
   return s+wa;
 }
 function quemCel(r){return`<b class="nm">${esc(r.nome)}</b><span class="sub">${esc(r.funcao)}${r.lider?" | "+esc(r.lider):""}${r.tel1?" | "+esc(r.tel1):""}</span>`}
@@ -652,6 +656,35 @@ function vPos(){
   ${rs.length?tabela(rs,{pos:1}):`<div class="empty">Nenhum checklist pós-admissão pendente.</div>`}
   ${conc.length?`<div class="lhead" style="margin-top:22px"><h2>Concluídos <span class="muted">${conc.length}</span></h2></div>
    <div class="tw"><table class="lt"><thead><tr><th>Colaborador</th><th>Admissão</th><th>Checklist</th></tr></thead><tbody>${conc.map(r=>`<tr data-open="${r.id}"><td>${quemCel(r)}</td><td>${br(r.dataAdmissao)}</td><td>${tag("Completo","green")}</td></tr>`).join("")}</tbody></table></div>`:""}`;
+}
+
+/* ---------- standby ---------- */
+const listaStandby=()=>buscaFiltro(filtrados().filter(r=>r.situacao==="Standby"),S.f.q).sort((a,b)=>(a.standbyDesde||"").localeCompare(b.standbyDesde||"")||a.nome.localeCompare(b.nome,"pt"));
+function vStandby(){
+  const rs=listaStandby();
+  return`${filtroBar({busca:1})}
+  <p class="small muted" style="margin-top:-6px">Candidatos que ficaram de reserva e não seguem no processo agora. Eles saem das pendências e do Em processo, mas guardam tudo o que já foi feito (documentos, exame, ASO). Ao reativar, voltam para a mesma etapa.</p>
+  <div class="lhead"><h2>Em standby <span class="muted">${rs.length} candidato(s)</span></h2></div>
+  ${rs.length?`<div class="tw"><table class="lt"><thead><tr><th>Candidato</th><th>Etapa ao pausar</th><th>Desde</th><th class="num">Dias</th><th>Andamento</th><th>Motivo</th><th>Ações</th></tr></thead><tbody>
+   ${rs.map(r=>`<tr data-open="${r.id}"><td>${quemCel(r)}</td><td class="small">${esc(r._etapaAntes)}</td><td class="small">${br(r.standbyDesde)||"—"}</td><td class="num"><span class="dias" style="color:var(--ink2)">${r._dias}</span></td>
+    <td><div class="sig">${sinais({...r,situacao:"Em processo",_etapa:r._etapaAntes},true)}</div></td><td class="small">${esc(r.standbyMotivo||"—")}</td><td><div class="acts">${acoes(r)}</div></td></tr>`).join("")}
+   </tbody></table></div>`:`<div class="empty">Nenhum candidato em standby. Use o botão “Standby” na lista Em processo ou na ficha do candidato.</div>`}`;
+}
+function pedirStandby(id){
+  const r=S.rows.find(x=>x.id===id);if(!r)return;const m=$("#mini");m.onchange=null;m.onclick=null;
+  const sug=["Vaga preenchida","Aguardando nova vaga","Reserva para próxima contratação","Aguardando liberação do líder"];
+  m.innerHTML=`<form id="sbF" method="dialog"><div class="dh"><h2>Colocar em standby</h2></div><div class="db">
+   <p style="margin-top:0"><b>${esc(r.nome)}</b> sai do Em processo e das pendências, mas mantém tudo o que já foi feito. Você pode reativar quando quiser.</p>
+   <label class="small muted" style="display:flex;flex-direction:column;gap:4px">Motivo (opcional)<input id="sbMot" list="sbSug" placeholder="Ex.: vaga preenchida"></label>
+   <datalist id="sbSug">${sug.map(x=>`<option value="${esc(x)}">`).join("")}</datalist></div>
+   <div class="df"><span class="sp"></span><button type="button" class="btn ghost" id="sbC">Cancelar</button><button type="submit" class="btn pri">Colocar em standby</button></div></form>`;
+  m.showModal();$("#sbC").onclick=()=>m.close();$("#sbMot").focus();
+  $("#sbF").onsubmit=async e=>{e.preventDefault();const mot=$("#sbMot").value.trim();m.close();
+    const base=$("#dlg").open&&edit&&edit.id===id?(lerForm(),dadosForm()):{};
+    if(await salvar(id,{...base,situacao:"Standby",standbyDesde:hoje(),standbyMotivo:mot},"Colocado em standby"+(mot?": "+mot:""))){if($("#dlg").open)$("#dlg").close();toast("Candidato colocado em standby")}};
+}
+async function reativar(id){
+  if(await salvar(id,{situacao:"Em processo",standbyDesde:"",standbyMotivo:""},"Reativado (saiu do standby)")){if($("#dlg").open)$("#dlg").close();toast("Candidato reativado e de volta ao Em processo")}
 }
 
 /* ---------- histórico ---------- */
@@ -723,12 +756,13 @@ function vConfig(){
 }
 
 /* ---------- navegação ---------- */
-const NAV=[["painel","🏠","Painel"],["novo","➕","Novo candidato"],["pendencias","🟡","Pendências"],["processo","📋","Em processo"],["pos","✅","Pós-admissão"],
+const NAV=[["painel","🏠","Painel"],["novo","➕","Novo candidato"],["pendencias","🟡","Pendências"],["processo","📋","Em processo"],["standby","⏸️","Standby"],["pos","✅","Pós-admissão"],
   ["historico","🗂️","Histórico"],["encarregados","👷","Encarregados"],["vagas","🎯","Vagas da obra"],["config","⚙️","Configurações"],["usuarios","🔐","Usuários"]];
-const VIEWS={painel:vPainel,pendencias:vPendencias,processo:vProcesso,pos:vPos,historico:vHistorico,encarregados:vEncarregados,vagas:vVagas,config:vConfig,usuarios:vUsuarios};
+const VIEWS={painel:vPainel,pendencias:vPendencias,processo:vProcesso,standby:vStandby,pos:vPos,historico:vHistorico,encarregados:vEncarregados,vagas:vVagas,config:vConfig,usuarios:vUsuarios};
 function desenharNav(){
   const pend=S.loaded?contPend():0,pp=S.loaded?posPend(S.rows).length:0,ep=S.loaded?S.rows.filter(r=>r.situacao==="Em processo").length:0;
   const badge={pendencias:pend?`<span class="badge red">${pend}</span>`:"",processo:ep?`<span class="badge">${ep}</span>`:"",pos:pp?`<span class="badge">${pp}</span>`:""};
+  const sbn=S.loaded?S.rows.filter(r=>r.situacao==="Standby").length:0;if(sbn)badge.standby=`<span class="badge">${sbn}</span>`;
   const pu=S.usuarios.filter(u=>u.papel==="pendente").length;if(pu&&ehAdmin())badge.usuarios=`<span class="badge red">${pu}</span>`;
   $("#nav").innerHTML=NAV.filter(([k])=>(k!=="novo"||podeEditar())&&(k!=="usuarios"||ehAdmin())).map(([k,ic,t])=>k==="novo"
     ?`<button type="button" class="ni" data-a="novo"><span class="ic" aria-hidden="true">${ic}</span><span class="tx">${t}</span></button>`
@@ -886,7 +920,7 @@ function pedir({titulo,texto,campo,valor,hora,ok,okCls},cb){
   $("#mf").onsubmit=e=>{e.preventDefault();const v=campo?$("#mVal").value:true;if(campo&&!v){$("#mErr").textContent="Informe a data.";return}const hh=$("#mHora")?$("#mHora").value:"";m.close();cb(v,hh)};
 }
 /* ---------- ficha ---------- */
-const VAZIO={nome:"",cpf:"",funcao:"",tel1:"",tel2:"",cidade:"",rota:"",indicacao:"",lider:"",dataCadastro:"",doc:"Pendente",pendenciaDocs:"",dataDocsOk:"",dataExame:"",horaExame:"",fezExame:"",aso:"Pendente",previsao:"",dataAdmissao:"",alojado:"",passagem:"",situacao:"Em processo",dataDesistencia:"",motivo:"",motivoDetalhe:"",faseDesistencia:"",obs:""};
+const VAZIO={standbyDesde:"",standbyMotivo:"",nome:"",cpf:"",funcao:"",tel1:"",tel2:"",cidade:"",rota:"",indicacao:"",lider:"",dataCadastro:"",doc:"Pendente",pendenciaDocs:"",dataDocsOk:"",dataExame:"",horaExame:"",fezExame:"",aso:"Pendente",previsao:"",dataAdmissao:"",alojado:"",passagem:"",situacao:"Em processo",dataDesistencia:"",motivo:"",motivoDetalhe:"",faseDesistencia:"",obs:""};
 let edit=null;
 function sel(n,v,ops,extra){return`<select name="${n}" ${extra||""}>${ops.map(o=>`<option value="${esc(o)}" ${v===o?"selected":""}>${esc(o||"—")}</option>`).join("")}</select>`}
 function selLider(v){const l=lideresLista();const ops=l.includes(v)||!v?l:[...l,v];
@@ -910,7 +944,7 @@ function desenharForm(){
   if(modo==="desistir")sub=`<div class="box"><b>Registrar desistência</b><div class="fg" style="margin-top:8px"><label>Data<input type="date" id="xData" value="${hoje()}"></label><label class="w2">Motivo<select id="xMot"><option value="">Escolha o motivo</option>${(C.motivos||MOTIVOS_PADRAO).map(m=>`<option>${esc(m)}</option>`).join("")}</select></label><label class="w3">Detalhe (opcional)<input id="xDet" placeholder="Ex.: conseguiu vaga em outra obra"></label></div><p class="err" id="xErr"></p><button type="button" class="btn danger" data-a="confDesistir">Registrar desistência</button> <button type="button" class="btn ghost" data-a="cancModo">Cancelar</button></div>`;
   const et=etapa({...r,docs:edit.docs,pos:edit.pos});
   $("#dlg").innerHTML=`<form id="frm" method="dialog" novalidate>
-  <div class="dh"><h2>${id?esc(r.nome):"Novo candidato"}</h2>${id?tag(et,r.situacao==="Admitido"?"green":r.situacao==="Desistiu"?"gray":"blue"):""}<button type="button" class="btn ghost" data-a="fechar">Fechar</button></div>
+  <div class="dh"><h2>${id?esc(r.nome):"Novo candidato"}</h2>${id?tag(et,r.situacao==="Admitido"?"green":r.situacao==="Desistiu"?"gray":r.situacao==="Standby"?"amber":"blue"):""}<button type="button" class="btn ghost" data-a="fechar">Fechar</button></div>
   <div class="db">
    ${dup&&ativo?`<div class="warn">Possível duplicidade por ${dup.por}: ${esc(dup.o.nome)} já está cadastrado (${esc(dup.o.situacao)}${dup.o.situacao==="Desistiu"&&dup.o.dataDesistencia?" em "+br(dup.o.dataDesistencia):""}${dup.o.motivo?", "+esc(dup.o.motivo):""}).</div>`:""}
    ${sub}
@@ -939,6 +973,7 @@ function desenharForm(){
     <label>Alojado${sel("alojado",r.alojado,["","Sim","Não"])}</label>
     <label>Passagem${sel("passagem",r.passagem,["","Sim","Não"])}</label>
     ${r.situacao==="Admitido"?`<label>Data de admissão<input type="date" name="dataAdmissao" value="${r.dataAdmissao}"></label>`:""}
+    ${r.situacao==="Standby"?`<label>Em standby desde<input type="date" name="standbyDesde" value="${esc(r.standbyDesde||"")}"></label><label class="w2">Motivo do standby<input name="standbyMotivo" value="${esc(r.standbyMotivo||"")}"></label>`:""}
     ${r.situacao==="Desistiu"?`<label>Data da desistência<input type="date" name="dataDesistencia" value="${r.dataDesistencia}"></label><label class="w2">Motivo${sel("motivo",r.motivo,["",...opcoes(C.motivos,[r.motivo])])}</label><label class="w3">Detalhe do motivo<input name="motivoDetalhe" value="${esc(r.motivoDetalhe)}"></label>`:""}
     <label class="w3">Observações<input name="obs" value="${esc(r.obs)}"></label>
    </div></fieldset>
@@ -947,8 +982,9 @@ function desenharForm(){
    ${id&&(r.log||[]).length?`<details><summary class="small muted">Histórico de alterações</summary><ul class="log">${[...r.log].reverse().map(l=>`<li>${br(l.em.slice(0,10))} ${l.em.slice(11,16)} ${esc(l.txt)}${l.por?" ("+esc(nomeDe(l.por))+")":""}</li>`).join("")}</ul></details>`:""}
   </div>
   <div class="df">
-   ${!ro&&id&&ativo&&!modo?`<button type="button" class="btn" data-a="modoAdmitir">Admitir</button><button type="button" class="btn danger" data-a="modoDesistir">Registrar desistência</button>`:""}
-   ${!ro&&id&&!ativo?`<button type="button" class="btn" data-a="reabrir">Voltar para em processo</button>`:""}
+   ${!ro&&id&&ativo&&!modo?`<button type="button" class="btn" data-a="modoAdmitir">Admitir</button><button type="button" class="btn" data-a="standby">Colocar em standby</button><button type="button" class="btn danger" data-a="modoDesistir">Registrar desistência</button>`:""}
+   ${!ro&&id&&r.situacao==="Standby"&&!modo?`<button type="button" class="btn pri" data-a="reativar">Reativar</button><button type="button" class="btn danger" data-a="modoDesistir">Registrar desistência</button>`:""}
+   ${!ro&&id&&!ativo&&r.situacao!=="Standby"?`<button type="button" class="btn" data-a="reabrir">Voltar para em processo</button>`:""}
    ${id&&waNum(r)?`<button type="button" class="btn ghost" data-wa="${id}">WhatsApp</button>`:""}
    <span class="sp"></span>
    ${ro?"":`<button type="button" class="btn pri" data-a="salvarForm">${id?"Salvar alterações":"Cadastrar"}</button>`}
@@ -1003,9 +1039,10 @@ async function baixar(nome,abas){
 }
 /* ---------- relatório (PDF e Excel) ---------- */
 const REL={fmt:"pdf",conteudo:"processo",grupo:"etapa"};
-const REL_CONT={processo:"Em processo",pos:"Pós-admissão pendente",adm:"Admitidos no período",des:"Desistências no período",todos:"Todos (em processo, pós-admissão e período)"};
+const REL_CONT={processo:"Em processo",pos:"Pós-admissão pendente",adm:"Admitidos no período",des:"Desistências no período",standby:"Em standby",todos:"Todos (em processo, standby, pós-admissão e período)"};
 function andamentoTxt(r){
   if(r.situacao==="Desistiu")return`Desistiu em ${br(r.dataDesistencia)||"—"}${r.motivo?" | "+r.motivo:""}`;
+  if(r.situacao==="Standby")return`Standby desde ${br(r.standbyDesde)||"—"} | Parou em: ${r._etapaAntes||"—"}${r.standbyMotivo?" | "+r.standbyMotivo:""}`;
   if(r.situacao==="Admitido"){const p=posResumo(r);return`Admitido em ${br(r.dataAdmissao)||"—"}${posAplica(r)?` | Pós-admissão ${p.completo?"concluído":p.ok+"/"+p.tot}`:""}`}
   const d=r._docs,h=hoje(),partes=[];
   partes.push(`Docs ${d.completo?"OK":d.ok+"/"+d.tot}`);
@@ -1017,9 +1054,9 @@ function andamentoTxt(r){
 }
 function dadosRelatorio(){
   const rs=filtrados(),P=periodo();
-  const sel={processo:r=>r.situacao==="Em processo",pos:r=>r._etapa==="Pós-admissão",adm:r=>r.situacao==="Admitido"&&noPer(r.dataAdmissao,P),des:r=>r.situacao==="Desistiu"&&noPer(r.dataDesistencia,P)};
-  const f=REL.conteudo==="todos"?(r=>sel.processo(r)||sel.pos(r)||sel.adm(r)||sel.des(r)):sel[REL.conteudo];
-  const ordemEt=[...ORD,"Admitido","Desistiu"];
+  const sel={processo:r=>r.situacao==="Em processo",standby:r=>r.situacao==="Standby",pos:r=>r._etapa==="Pós-admissão",adm:r=>r.situacao==="Admitido"&&noPer(r.dataAdmissao,P),des:r=>r.situacao==="Desistiu"&&noPer(r.dataDesistencia,P)};
+  const f=REL.conteudo==="todos"?(r=>sel.processo(r)||sel.standby(r)||sel.pos(r)||sel.adm(r)||sel.des(r)):sel[REL.conteudo];
+  const ordemEt=[...ORD,"Standby","Admitido","Desistiu"];
   const lista=rs.filter(f).sort((a,b)=>a.nome.localeCompare(b.nome,"pt"));
   const chave=r=>REL.grupo==="lider"?(r.lider||"Sem líder"):r._etapa;
   const nomes=[...new Set(lista.map(chave))].sort((a,b)=>REL.grupo==="lider"?(a==="Sem líder")-(b==="Sem líder")||a.localeCompare(b,"pt"):ordemEt.indexOf(a)-ordemEt.indexOf(b));
@@ -1047,7 +1084,7 @@ function abrirRelatorio(){
     try{REL.fmt==="pdf"?await relatorioPDF(d):await relatorioExcel(d);m.close()}
     catch(err){$("#relErr").textContent="Não foi possível gerar o arquivo. Verifique a conexão com a internet e tente de novo.";btn.disabled=false;btn.textContent="Gerar"}};
 }
-const nomeArq=ext=>`Relatorio_Admissoes_${({processo:"Em_processo",pos:"Pos_admissao",adm:"Admitidos",des:"Desistencias",todos:"Geral"})[REL.conteudo]}_${hoje()}.${ext}`;
+const nomeArq=ext=>`Relatorio_Admissoes_${({processo:"Em_processo",standby:"Standby",pos:"Pos_admissao",adm:"Admitidos",des:"Desistencias",todos:"Geral"})[REL.conteudo]}_${hoje()}.${ext}`;
 async function relatorioPDF(d){
   const {jsPDF}=window.jspdf;const doc=new jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
   const W=doc.internal.pageSize.getWidth(),Hh=doc.internal.pageSize.getHeight(),M=12;
@@ -1124,6 +1161,8 @@ document.addEventListener("click",async ev=>{
         if(waNum(rr)){const m=$("#mini");m.onchange=null;m.onclick=null;
           pedir({titulo:tipo==="exame"?"Avisar o candidato?":"Avisar sobre a admissão?",texto:"Abrir a mensagem pronta no WhatsApp para "+esc(primeiro(rr.nome))+"?",ok:"Abrir mensagem"},()=>abrirWhats(id,tipo==="exame"?"exame":"admissao"))}}
       return}
+    if(q==="standby"){pedirStandby(id);return}
+    if(q==="reativar"){reativar(id);return}
     if(q==="admitir"){pedir({titulo:"Admitir "+primeiro(r.nome),campo:"Data de admissão",valor:r.previsao||hoje(),ok:"Confirmar admissão"},v=>salvar(id,{situacao:"Admitido",dataAdmissao:v},"Admitido em "+br(v)).then(ok=>ok&&toast("Admissão registrada. Agora complete o checklist pós-admissão.")));return}
     const map={fez:[{fezExame:"Sim"},"Fez o exame"],faltou:[{fezExame:"Não"},"Faltou ao exame"],apto:[{aso:"Apto"},"ASO apto"],inapto:[{aso:"Inapto"},"ASO inapto"]}[q];
     if(map){t.disabled=true;if(await salvar(id,{...map[0]},map[1]))toast(map[1]);t.disabled=false}
@@ -1134,6 +1173,8 @@ document.addEventListener("click",async ev=>{
   else if(a==="fechar")$("#dlg").close();
   else if(a==="salvarForm")salvarForm();
   else if(a==="modoAdmitir"){lerForm();edit.modo="admitir";desenharForm()}
+  else if(a==="standby"){pedirStandby(edit.id)}
+  else if(a==="reativar"){lerForm();reativar(edit.id)}
   else if(a==="modoDesistir"){lerForm();edit.modo="desistir";desenharForm()}
   else if(a==="cancModo"){lerForm();edit.modo="";desenharForm()}
   else if(a==="confAdmitir"){const d=$("#xData").value;if(!d){$("#xErr").textContent="Informe a data de admissão.";return}
